@@ -8,6 +8,8 @@ import qs.Ui
 BarWidget {
   id: root
   moduleName: "io.github.qwlp.workspace-apps"
+  readonly property var appLibrary: root.bar && root.bar.shell
+    ? root.bar.shell.appLibrary : null
 
   function workspaceById(id) {
     var values = Hyprland.workspaces.values
@@ -79,9 +81,19 @@ BarWidget {
         }
       }
     }
-    if (!entry || !entry.icon) return Quickshell.iconPath("application-x-executable")
+    if (!entry || !entry.icon) {
+      return root.appLibrary
+        ? root.appLibrary.iconSource("application-x-executable")
+        : Quickshell.iconPath("application-x-executable", true)
+    }
     var icon = String(entry.icon)
-    return icon.charAt(0) === "/" ? "file://" + icon : Quickshell.iconPath(icon)
+    if (root.appLibrary) return root.appLibrary.iconSource(icon)
+    return icon.charAt(0) === "/"
+      ? "file://" + icon : Quickshell.iconPath(icon, true)
+  }
+
+  Component.onCompleted: {
+    if (root.appLibrary) root.appLibrary.refreshIcons()
   }
 
   implicitWidth: grid.implicitWidth
@@ -187,8 +199,8 @@ BarWidget {
                 source: root.iconForApp(parent.modelData.appId)
                 // Use a modest 2x source. Very large sources plus mipmapping
                 // blur fine icon details at status-bar sizes.
-                sourceSize.width: Math.max(32, Math.round(width * Screen.devicePixelRatio * 2))
-                sourceSize.height: sourceSize.width
+                sourceSize.width: Math.max(32, Math.round(appIcon.width * Screen.devicePixelRatio * 2))
+                sourceSize.height: Math.max(32, Math.round(appIcon.height * Screen.devicePixelRatio * 2))
                 fillMode: Image.PreserveAspectFit
                 asynchronous: true
                 smooth: true
@@ -291,8 +303,8 @@ BarWidget {
                           width: Style.space(20)
                           height: width
                           source: root.iconForApp(appIcon.modelData.appId)
-                          sourceSize.width: Math.max(40, Math.round(width * Screen.devicePixelRatio * 2))
-                          sourceSize.height: sourceSize.width
+                          sourceSize.width: Math.max(40, Math.round(windowPreview.height * Screen.devicePixelRatio * 2))
+                          sourceSize.height: Math.max(40, Math.round(windowPreview.height * Screen.devicePixelRatio * 2))
                           fillMode: Image.PreserveAspectFit
                           smooth: true
                           mipmap: false
