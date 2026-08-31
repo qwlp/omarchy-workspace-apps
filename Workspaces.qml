@@ -1,0 +1,332 @@
+import QtQuick
+import QtQuick.Layouts
+import Quickshell
+import Quickshell.Hyprland
+import qs.Commons
+import qs.Ui
+
+BarWidget {
+  id: root
+  moduleName: "io.github.qwlp.workspace-apps"
+
+  function workspaceById(id) {
+    var values = Hyprland.workspaces.values
+    for (var i = 0; i < values.length; i++) {
+      if (values[i].id === id) return values[i]
+    }
+    return null
+  }
+
+  function workspaceIds() {
+    var ids = [1, 2, 3, 4, 5]
+    var values = Hyprland.workspaces.values
+    for (var i = 0; i < values.length; i++) {
+      var id = values[i].id
+      if (id > 0 && id <= 10 && ids.indexOf(id) === -1) ids.push(id)
+    }
+    ids.sort(function(left, right) { return left - right })
+    return ids
+  }
+
+  function focusWorkspace(id) {
+    if (!root.bar) return
+    root.bar.run("hyprctl dispatch " + Util.shellQuote("hl.dsp.focus({ workspace = \"" + id + "\" })"))
+  }
+
+  function appsForWorkspace(workspace) {
+    if (!workspace) return []
+    var toplevels = workspace.toplevels.values
+    var byId = ({})
+    var apps = []
+
+    for (var i = 0; i < toplevels.length; i++) {
+      var toplevel = toplevels[i]
+      var ipc = toplevel.lastIpcObject || ({})
+      var appId = String((toplevel.wayland ? toplevel.wayland.appId : "")
+        || ipc.class || ipc.initialClass || "").trim()
+      if (!appId) appId = "application-x-executable"
+      if (!byId[appId]) {
+        byId[appId] = { appId: appId, windows: [] }
+        apps.push(byId[appId])
+      }
+      byId[appId].windows.push(toplevel)
+    }
+
+    apps.sort(function(left, right) {
+      return left.appId.localeCompare(right.appId)
+    })
+    return apps
+  }
+
+  function focusToplevel(toplevel) {
+    if (!toplevel || !toplevel.address) return
+    Hyprland.dispatch("focuswindow address:" + toplevel.address)
+  }
+
+  function iconForApp(appId) {
+    var entry = DesktopEntries.heuristicLookup(appId)
+    if (!entry) {
+      var needle = String(appId || "").toLowerCase()
+      var entries = DesktopEntries.applications.values
+      for (var i = 0; i < entries.length; i++) {
+        var candidate = entries[i]
+        var id = String(candidate.id || "").toLowerCase()
+        var startupClass = String(candidate.startupClass || "").toLowerCase()
+        if (id === needle || id.indexOf(needle + "-") === 0
+            || startupClass === needle || startupClass.indexOf(needle + "-") === 0) {
+          entry = candidate
+          break
+        }
+      }
+    }
+    if (!entry || !entry.icon) return Quickshell.iconPath("application-x-executable")
+    var icon = String(entry.icon)
+    return icon.charAt(0) === "/" ? "file://" + icon : Quickshell.iconPath(icon)
+  }
+
+  implicitWidth: grid.implicitWidth
+  implicitHeight: grid.implicitHeight
+
+  GridLayout {
+    id: grid
+    anchors.fill: parent
+    columns: root.vertical ? 1 : root.workspaceIds().length
+    columnSpacing: root.vertical ? 0 : Style.space(1)
+    rowSpacing: root.vertical ? Style.space(2) : 0
+
+    Repeater {
+      model: root.workspaceIds()
+
+      WidgetButton {
+        id: workspaceButton
+        required property int modelData
+        readonly property var workspace: root.workspaceById(modelData)
+        readonly property var apps: root.appsForWorkspace(workspace)
+        readonly property bool focused: Hyprland.focusedWorkspace !== null
+          && Hyprland.focusedWorkspace.id === modelData
+        readonly property bool occupied: workspace !== null
+          && workspace.toplevels.values.length > 0
+
+        bar: root.bar
+        text: ""
+        labelVisible: false
+        keepSpace: true
+        hasVisualContent: true
+        opacity: occupied || focused ? 1 : 0.5
+        verticalPadding: 6
+        fixedWidth: root.vertical
+          ? root.barSize
+          : workspaceContent.implicitWidth + Style.space(12)
+        fixedHeight: root.vertical
+          ? workspaceContent.implicitHeight + Style.space(12)
+          : root.barSize
+        onPressed: root.focusWorkspace(modelData)
+
+        Grid {
+          id: workspaceContent
+          anchors.centerIn: parent
+          // Leave the flowing dimension unconstrained. Hyprland publishes a
+          // workspace before its toplevel metadata, so the number of icons can
+          // grow after this Grid has already been constructed.
+          columns: root.vertical ? 1 : -1
+          rows: root.vertical ? -1 : 1
+          spacing: Style.space(4)
+
+          Rectangle {
+            width: Style.space(18)
+            height: Style.space(18)
+            radius: Style.space(5)
+            color: workspaceButton.focused
+              ? Qt.rgba(workspaceButton.foreground.r, workspaceButton.foreground.g,
+                  workspaceButton.foreground.b, 0.18)
+              : "transparent"
+
+            Text {
+              anchors.fill: parent
+              text: workspaceButton.modelData === 10 ? "0" : String(workspaceButton.modelData)
+              color: workspaceButton.foreground
+              font.family: workspaceButton.fontFamily
+              font.pixelSize: Style.font.body
+              font.bold: workspaceButton.focused
+              renderType: Text.NativeRendering
+              horizontalAlignment: Text.AlignHCenter
+              verticalAlignment: Text.AlignVCenter
+            }
+          }
+
+          Repeater {
+            model: workspaceButton.apps
+
+            Item {
+              id: appIcon
+              required property var modelData
+              width: Style.space(18)
+              height: Style.space(18)
+              readonly property bool hovering: iconMouse.containsMouse
+
+              function requestPreview() {
+                previewCloseTimer.stop()
+                previewOpenTimer.restart()
+              }
+
+              function scheduleClose() {
+                previewOpenTimer.stop()
+                previewCloseTimer.restart()
+              }
+
+              function close() {
+                previewOpenTimer.stop()
+                previewCloseTimer.stop()
+                previewPopup.open = false
+              }
+
+              Image {
+                anchors.centerIn: parent
+                width: Style.space(18)
+                height: width
+                source: root.iconForApp(parent.modelData.appId)
+                // Use a modest 2x source. Very large sources plus mipmapping
+                // blur fine icon details at status-bar sizes.
+                sourceSize.width: Math.max(32, Math.round(width * Screen.devicePixelRatio * 2))
+                sourceSize.height: sourceSize.width
+                fillMode: Image.PreserveAspectFit
+                asynchronous: true
+                smooth: true
+                mipmap: false
+              }
+
+              MouseArea {
+                id: iconMouse
+                anchors.fill: parent
+                acceptedButtons: Qt.LeftButton
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onEntered: appIcon.requestPreview()
+                onExited: appIcon.scheduleClose()
+                onClicked: {
+                  previewPopup.open = false
+                  root.focusToplevel(appIcon.modelData.windows[0])
+                }
+              }
+
+              Timer {
+                id: previewOpenTimer
+                interval: 350
+                onTriggered: previewPopup.open = true
+              }
+
+              Timer {
+                id: previewCloseTimer
+                interval: 180
+                onTriggered: {
+                  if (!appIcon.hovering && !previewPopup.containsMouse)
+                    previewPopup.open = false
+                }
+              }
+
+              PopupCard {
+                id: previewPopup
+                anchorItem: appIcon
+                bar: root.bar
+                owner: appIcon
+                triggerMode: "hover"
+                padding: Style.space(8)
+
+                readonly property int itemWidth: Style.space(260)
+                readonly property int itemHeight: Style.space(40)
+                readonly property int itemSpacing: Style.space(8)
+                readonly property int windowCount: appIcon.modelData.windows.length
+                readonly property int primaryCapacity: Math.max(1, Math.floor(
+                  ((root.vertical ? availableCardHeight : availableCardWidth) + itemSpacing)
+                    / ((root.vertical ? itemHeight : itemWidth) + itemSpacing)))
+                readonly property int primaryCount: Math.min(windowCount, primaryCapacity)
+                readonly property int secondaryCount: Math.ceil(windowCount / primaryCapacity)
+
+                contentWidth: root.vertical
+                  ? secondaryCount * itemWidth + Math.max(0, secondaryCount - 1) * itemSpacing + padding * 2
+                  : primaryCount * itemWidth + Math.max(0, primaryCount - 1) * itemSpacing + padding * 2
+                contentHeight: root.vertical
+                  ? primaryCount * itemHeight + Math.max(0, primaryCount - 1) * itemSpacing + padding * 2
+                  : secondaryCount * itemHeight + Math.max(0, secondaryCount - 1) * itemSpacing + padding * 2
+
+                onContainsMouseChanged: {
+                  if (containsMouse) previewCloseTimer.stop()
+                  else appIcon.scheduleClose()
+                }
+
+                Grid {
+                  anchors.fill: parent
+                  columns: Math.max(1, root.vertical
+                    ? previewPopup.secondaryCount : previewPopup.primaryCount)
+                  rows: Math.max(1, root.vertical
+                    ? previewPopup.primaryCount : previewPopup.secondaryCount)
+                  spacing: previewPopup.itemSpacing
+
+                  Repeater {
+                    model: appIcon.modelData.windows
+
+                    Rectangle {
+                      id: windowPreview
+                      required property var modelData
+                      width: previewPopup.itemWidth
+                      height: previewPopup.itemHeight
+                      radius: Style.cornerRadius
+                      color: previewMouse.containsMouse
+                        ? Style.hoverFillFor(workspaceButton.foreground, workspaceButton.activeColor)
+                        : Qt.rgba(workspaceButton.foreground.r, workspaceButton.foreground.g,
+                            workspaceButton.foreground.b, 0.04)
+                      border.width: modelData === Hyprland.activeToplevel
+                        ? Math.max(1, Style.space(2)) : 0
+                      border.color: workspaceButton.activeColor
+                      clip: true
+
+                      Row {
+                        anchors.fill: parent
+                        anchors.leftMargin: Style.space(8)
+                        anchors.rightMargin: Style.space(8)
+                        spacing: Style.space(6)
+
+                        Image {
+                          anchors.verticalCenter: parent.verticalCenter
+                          width: Style.space(20)
+                          height: width
+                          source: root.iconForApp(appIcon.modelData.appId)
+                          sourceSize.width: Math.max(40, Math.round(width * Screen.devicePixelRatio * 2))
+                          sourceSize.height: sourceSize.width
+                          fillMode: Image.PreserveAspectFit
+                          smooth: true
+                          mipmap: false
+                        }
+
+                        Text {
+                          anchors.verticalCenter: parent.verticalCenter
+                          width: parent.width - Style.space(26)
+                          text: windowPreview.modelData.title || appIcon.modelData.appId
+                          color: workspaceButton.foreground
+                          font.family: workspaceButton.fontFamily
+                          font.pixelSize: Style.font.bodySmall
+                          elide: Text.ElideRight
+                        }
+                      }
+
+                      MouseArea {
+                        id: previewMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                          previewPopup.open = false
+                          root.focusToplevel(windowPreview.modelData)
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
