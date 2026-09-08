@@ -27,10 +27,26 @@ There are no additional external dependencies.
 omarchy plugin add https://github.com/qwlp/omarchy-workspace-apps --enable
 ```
 
+Disable the built-in workspace indicator to avoid showing duplicate workspace
+widgets:
+
+```bash
+omarchy plugin disable omarchy.workspaces
+```
+
 If needed, place the widget in the bar's left section:
 
 ```bash
 omarchy bar move io.github.qwlp.workspace-apps --section left
+```
+
+## Updating
+
+Installed copies are Git checkouts. After a new version is pushed to the
+repository, users can update this plugin with:
+
+```bash
+omarchy plugin update io.github.qwlp.workspace-apps
 ```
 
 ## Removal
