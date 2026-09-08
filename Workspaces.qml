@@ -24,7 +24,7 @@ BarWidget {
 
   function safeToplevelAddress(value) {
     var address = String(value || "")
-    return /^0x[0-9a-fA-F]+$/.test(address) ? address : ""
+    return /^0x[0-9a-fA-F]{1,16}$/.test(address) ? address : ""
   }
 
   function workspaceById(id) {

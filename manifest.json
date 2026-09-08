@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.qwlp.workspace-apps",
   "name": "Workspace Apps",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "Sokpiseth Thin",
   "description": "Workspace switcher with grouped application icons and window previews",
   "kinds": [
