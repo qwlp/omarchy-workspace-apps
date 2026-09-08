@@ -8,8 +8,24 @@ import qs.Ui
 BarWidget {
   id: root
   moduleName: "io.github.qwlp.workspace-apps"
+  readonly property int maxClientTextLength: 256
+  readonly property int maxAppsPerWorkspace: 16
+  readonly property int maxWindowsPerApp: 32
+  readonly property int maxWindowsPerWorkspace: 64
+  readonly property int maxToplevelsInspectedPerWorkspace: 128
   readonly property var appLibrary: root.bar && root.bar.shell
     ? root.bar.shell.appLibrary : null
+
+  function boundedClientText(value) {
+    return String(value || "")
+      .slice(0, maxClientTextLength)
+      .replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/g, " ")
+  }
+
+  function safeToplevelAddress(value) {
+    var address = String(value || "")
+    return /^0x[0-9a-fA-F]+$/.test(address) ? address : ""
+  }
 
   function workspaceById(id) {
     var values = Hyprland.workspaces.values
@@ -40,18 +56,32 @@ BarWidget {
     var toplevels = workspace.toplevels.values
     var byId = ({})
     var apps = []
+    var modeledWindowCount = 0
 
-    for (var i = 0; i < toplevels.length; i++) {
+    var inspectionCount = Math.min(toplevels.length, root.maxToplevelsInspectedPerWorkspace)
+    for (var i = 0; i < inspectionCount; i++) {
+      if (modeledWindowCount >= root.maxWindowsPerWorkspace) break
       var toplevel = toplevels[i]
       var ipc = toplevel.lastIpcObject || ({})
-      var appId = String((toplevel.wayland ? toplevel.wayland.appId : "")
-        || ipc.class || ipc.initialClass || "").trim()
+      var appId = root.boundedClientText((toplevel.wayland ? toplevel.wayland.appId : "")
+        || ipc.class || ipc.initialClass).trim()
       if (!appId) appId = "application-x-executable"
-      if (!byId[appId]) {
-        byId[appId] = { appId: appId, windows: [] }
-        apps.push(byId[appId])
+      // Prefix client-controlled keys so names such as "constructor" and
+      // "__proto__" cannot resolve properties inherited from Object.prototype.
+      var appKey = "$" + appId
+      var app = byId[appKey]
+      if (!app) {
+        if (apps.length >= root.maxAppsPerWorkspace) continue
+        app = { appId: appId, windows: [] }
+        byId[appKey] = app
+        apps.push(app)
       }
-      byId[appId].windows.push(toplevel)
+      if (app.windows.length >= root.maxWindowsPerApp) continue
+      app.windows.push({
+        title: root.boundedClientText(toplevel.title),
+        address: root.safeToplevelAddress(toplevel.address)
+      })
+      modeledWindowCount++
     }
 
     apps.sort(function(left, right) {
@@ -60,9 +90,9 @@ BarWidget {
     return apps
   }
 
-  function focusToplevel(toplevel) {
-    if (!toplevel || !toplevel.address) return
-    Hyprland.dispatch("focuswindow address:" + toplevel.address)
+  function focusToplevel(windowData) {
+    if (!windowData || !windowData.address) return
+    Hyprland.dispatch("focuswindow address:" + windowData.address)
   }
 
   function iconForApp(appId) {
@@ -137,11 +167,9 @@ BarWidget {
         Grid {
           id: workspaceContent
           anchors.centerIn: parent
-          // Leave the flowing dimension unconstrained. Hyprland publishes a
-          // workspace before its toplevel metadata, so the number of icons can
-          // grow after this Grid has already been constructed.
-          columns: root.vertical ? 1 : -1
-          rows: root.vertical ? -1 : 1
+          readonly property int itemCount: workspaceButton.apps.length + 1
+          rows: root.vertical ? itemCount : 1
+          columns: root.vertical ? 1 : itemCount
           spacing: Style.space(4)
 
           Rectangle {
@@ -287,7 +315,8 @@ BarWidget {
                         ? Style.hoverFillFor(workspaceButton.foreground, workspaceButton.activeColor)
                         : Qt.rgba(workspaceButton.foreground.r, workspaceButton.foreground.g,
                             workspaceButton.foreground.b, 0.04)
-                      border.width: modelData === Hyprland.activeToplevel
+                      border.width: Hyprland.activeToplevel !== null
+                        && modelData.address === String(Hyprland.activeToplevel.address || "")
                         ? Math.max(1, Style.space(2)) : 0
                       border.color: workspaceButton.activeColor
                       clip: true
@@ -314,6 +343,7 @@ BarWidget {
                           anchors.verticalCenter: parent.verticalCenter
                           width: parent.width - Style.space(26)
                           text: windowPreview.modelData.title || appIcon.modelData.appId
+                          textFormat: Text.PlainText
                           color: workspaceButton.foreground
                           font.family: workspaceButton.fontFamily
                           font.pixelSize: Style.font.bodySmall
