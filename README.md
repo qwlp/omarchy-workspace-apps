@@ -5,11 +5,11 @@ and window previews to the standard workspace indicator.
 
 ## Features
 
-- Shows numbered Hyprland workspaces with focused and occupied states
+- Shows each monitor’s numbered workspaces and highlights its active group
 - Groups running windows by application on each workspace
 - Resolves application icons from desktop entries
-- Focuses an application's most recent window when its icon is clicked
-- Shows a hoverable list when an application has multiple windows
+- Focuses an app on click and cycles through its windows on repeated clicks
+- Shows window counts and lets you select a window from the hover list
 - Supports horizontal and vertical Omarchy bars
 - Uses the active Omarchy theme and sizing system
 
